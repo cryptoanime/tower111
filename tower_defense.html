@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>タワーディフェンスゲーム</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: 'Arial', sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+        }
+        #gameInfo {
+            background: #16213e;
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            width: 600px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .info-item {
+            font-size: 18px;
+            font-weight: bold;
+        }
+        #prepTime {
+            color: #f39c12;
+            font-size: 24px;
+        }
+        #gameCanvas {
+            border: 3px solid #0f3460;
+            background: #2a2a3e;
+            cursor: pointer;
+        }
+        #controls {
+            margin-top: 20px;
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            justify-content: center;
+            width: 600px;
+        }
+        .btn {
+            padding: 12px 20px;
+            font-size: 14px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: all 0.3s;
+        }
+        .btn:hover {
+            transform: scale(1.05);
+        }
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        #wallBtn {
+            background: #95a5a6;
+            color: #000;
+        }
+        #normalTowerBtn {
+            background: #3498db;
+            color: #fff;
+        }
+        #longRangeTowerBtn {
+            background: #9b59b6;
+            color: #fff;
+        }
+        #slowTowerBtn {
+            background: #1abc9c;
+            color: #fff;
+        }
+        .selected {
+            box-shadow: 0 0 15px rgba(255, 255, 255, 0.8);
+        }
+        #message {
+            margin-top: 15px;
+            font-size: 20px;
+            font-weight: bold;
+            min-height: 30px;
+        }
+        .game-over {
+            color: #e74c3c;
+        }
+        .game-clear {
+            color: #2ecc71;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameInfo">
+        <div class="info-item">ライフ: <span id="life">10</span></div>
+        <div class="info-item">コイン: <span id="coins">20</span></div>
+        <div class="info-item">ウェーブ: <span id="wave">準備中</span></div>
+        <div class="info-item" id="prepTime"></div>
+    </div>
+
+    <canvas id="gameCanvas" width="600" height="600"></canvas>
+
+    <div id="controls">
+        <button class="btn" id="wallBtn">壁を置く (5コイン)</button>
+        <button class="btn" id="normalTowerBtn">普通の弓兵 (15コイン)</button>
+        <button class="btn" id="longRangeTowerBtn">長射程弓兵 (15コイン)</button>
+        <button class="btn" id="slowTowerBtn">減速兵 (15コイン)</button>
+        <button class="btn" id="skipBtn" style="background: #e67e22; color: #fff;">準備時間をスキップ</button>
+    </div>
+
+    <div id="message"></div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // ゲーム定数
+        const GRID_SIZE = 10;
+        const CELL_SIZE = 60;
+        const PREP_TIME = 120; // 2分
+
+        // ゲーム状態
+        let gameState = {
+            life: 10,
+            coins: 40,
+            currentWave: 0,
+            prepTimeRemaining: PREP_TIME,
+            isPreparing: true,
+            enemies: [],
+            towers: [],
+            walls: [],
+            projectiles: [],
+            map: [],
+            playerBase: null,
+            enemyBase: null,
+            selectedTool: null,
+            gameOver: false,
+            gameClear: false
+        };
+
+        // マップ生成
+        function generateMap() {
+            const map = Array(GRID_SIZE).fill(0).map(() => Array(GRID_SIZE).fill(0));
+
+            // ランダムウォークでパスを生成
+            const visited = new Set();
+            const queue = [];
+
+            // ランダムなスタート地点
+            let startX = Math.floor(Math.random() * GRID_SIZE);
+            let startY = Math.floor(Math.random() * GRID_SIZE);
+
+            queue.push([startX, startY]);
+            visited.add(`${startX},${startY}`);
+            map[startY][startX] = 1;
+
+            // 複数のパスを生成
+            const numPaths = GRID_SIZE * GRID_SIZE * 0.6; // 60%のセルをパスにする
+            let pathCount = 1;
+
+            while (pathCount < numPaths && queue.length > 0) {
+                const idx = Math.floor(Math.random() * queue.length);
+                const [x, y] = queue[idx];
+
+                const directions = [
+                    [0, 1], [1, 0], [0, -1], [-1, 0]
+                ];
+
+                // ランダムに方向をシャッフル
+                for (let i = directions.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [directions[i], directions[j]] = [directions[j], directions[i]];
+                }
+
+                let expanded = false;
+                for (const [dx, dy] of directions) {
+                    const nx = x + dx;
+                    const ny = y + dy;
+
+                    if (nx >= 0 && nx < GRID_SIZE && ny >= 0 && ny < GRID_SIZE) {
+                        const key = `${nx},${ny}`;
+                        if (!visited.has(key) && Math.random() > 0.3) {
+                            visited.add(key);
+                            map[ny][nx] = 1;
+                            queue.push([nx, ny]);
+                            pathCount++;
+                            expanded = true;
+                            if (pathCount >= numPaths) break;
+                        }
+                    }
+                }
+
+                if (!expanded) {
+                    queue.splice(idx, 1);
+                }
+            }
+
+            return map;
+        }
+
+        // 拠点配置
+        function placeBases() {
+            const availableCells = [];
+            for (let y = 0; y < GRID_SIZE; y++) {
+                for (let x = 0; x < GRID_SIZE; x++) {
+                    if (gameState.map[y][x] === 1) {
+                        availableCells.push({x, y});
+                    }
+                }
+            }
+
+            if (availableCells.length < 2) return false;
+
+            // ランダムに2つの拠点を配置（できるだけ離れた位置に）
+            const enemy = availableCells[Math.floor(Math.random() * availableCells.length)];
+            gameState.enemyBase = enemy;
+
+            // プレイヤー拠点は敵拠点から離れた位置に
+            let maxDist = 0;
+            let playerBase = null;
+            for (const cell of availableCells) {
+                const dist = Math.abs(cell.x - enemy.x) + Math.abs(cell.y - enemy.y);
+                if (dist > maxDist) {
+                    maxDist = dist;
+                    playerBase = cell;
+                }
+            }
+
+            gameState.playerBase = playerBase;
+            return true;
+        }
+
+        // パスファインディング (A*)
+        function findPath(start, goal, avoidTowers = false) {
+            const openSet = [{...start, g: 0, h: 0, f: 0, parent: null}];
+            const closedSet = new Set();
+
+            const heuristic = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+
+            while (openSet.length > 0) {
+                openSet.sort((a, b) => a.f - b.f);
+                const current = openSet.shift();
+
+                if (current.x === goal.x && current.y === goal.y) {
+                    const path = [];
+                    let node = current;
+                    while (node) {
+                        path.unshift({x: node.x, y: node.y});
+                        node = node.parent;
+                    }
+                    return path;
+                }
+
+                closedSet.add(`${current.x},${current.y}`);
+
+                const directions = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+                for (const [dx, dy] of directions) {
+                    const nx = current.x + dx;
+                    const ny = current.y + dy;
+
+                    if (nx < 0 || nx >= GRID_SIZE || ny < 0 || ny >= GRID_SIZE) continue;
+                    if (gameState.map[ny][nx] === 0) continue;
+                    if (closedSet.has(`${nx},${ny}`)) continue;
+                    if (gameState.walls.some(w => w.x === nx && w.y === ny)) continue;
+
+                    let additionalCost = 0;
+                    if (avoidTowers) {
+                        // タワーの近くを避ける
+                        for (const tower of gameState.towers) {
+                            const dist = Math.abs(tower.x - nx) + Math.abs(tower.y - ny);
+                            if (dist <= tower.range) {
+                                additionalCost += 10;
+                            }
+                        }
+                    }
+
+                    const g = current.g + 1 + additionalCost;
+                    const h = heuristic({x: nx, y: ny}, goal);
+                    const f = g + h;
+
+                    const existingNode = openSet.find(n => n.x === nx && n.y === ny);
+                    if (!existingNode) {
+                        openSet.push({x: nx, y: ny, g, h, f, parent: current});
+                    } else if (g < existingNode.g) {
+                        existingNode.g = g;
+                        existingNode.f = f;
+                        existingNode.parent = current;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        // 敵クラス
+        class Enemy {
+            constructor(type) {
+                this.type = type; // 'normal', 'safe', 'tough'
+                this.x = gameState.enemyBase.x;
+                this.y = gameState.enemyBase.y;
+                this.progress = 0;
+                this.path = null;
+                this.pathIndex = 0;
+                this.slowEffect = 1.0;
+
+                const waveBonus = (gameState.currentWave - 1) * 2;
+
+                switch(type) {
+                    case 'normal':
+                        this.hp = 10 + waveBonus;
+                        this.maxHp = 10 + waveBonus;
+                        this.speed = 1;
+                        this.color = '#e74c3c';
+                        break;
+                    case 'safe':
+                        this.hp = 5 + waveBonus;
+                        this.maxHp = 5 + waveBonus;
+                        this.speed = 1;
+                        this.color = '#f39c12';
+                        break;
+                    case 'tough':
+                        this.hp = 25 + waveBonus;
+                        this.maxHp = 25 + waveBonus;
+                        this.speed = 0.75;
+                        this.color = '#8e44ad';
+                        break;
+                }
+
+                this.updatePath();
+            }
+
+            updatePath() {
+                const avoidTowers = this.type === 'safe';
+                this.path = findPath(
+                    {x: Math.floor(this.x), y: Math.floor(this.y)},
+                    gameState.playerBase,
+                    avoidTowers
+                );
+                this.pathIndex = 0;
+            }
+
+            update(deltaTime) {
+                if (!this.path || this.pathIndex >= this.path.length - 1) {
+                    this.updatePath();
+                    if (!this.path) return 'reached'; // パスが見つからない場合は到達扱い
+                }
+
+                const currentCell = this.path[this.pathIndex];
+                const nextCell = this.path[this.pathIndex + 1];
+
+                if (!nextCell) return 'reached';
+
+                const dx = nextCell.x - currentCell.x;
+                const dy = nextCell.y - currentCell.y;
+
+                const moveSpeed = this.speed * this.slowEffect * deltaTime;
+                this.progress += moveSpeed;
+
+                if (this.progress >= 1) {
+                    this.progress = 0;
+                    this.pathIndex++;
+                    this.x = nextCell.x;
+                    this.y = nextCell.y;
+
+                    if (this.pathIndex >= this.path.length - 1) {
+                        return 'reached';
+                    }
+                }
+
+                // 減速効果を徐々に回復
+                this.slowEffect = Math.min(1.0, this.slowEffect + deltaTime * 0.5);
+
+                return 'moving';
+            }
+
+            takeDamage(damage) {
+                this.hp -= damage;
+                return this.hp <= 0;
+            }
+
+            applySlow(factor) {
+                this.slowEffect = Math.min(this.slowEffect, factor);
+            }
+
+            draw() {
+                if (!this.path || this.pathIndex >= this.path.length - 1) return;
+
+                const currentCell = this.path[this.pathIndex];
+                const nextCell = this.path[this.pathIndex + 1];
+
+                if (!nextCell) return;
+
+                const x = (currentCell.x + (nextCell.x - currentCell.x) * this.progress) * CELL_SIZE + CELL_SIZE / 2;
+                const y = (currentCell.y + (nextCell.y - currentCell.y) * this.progress) * CELL_SIZE + CELL_SIZE / 2;
+
+                // 敵の円
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(x, y, CELL_SIZE * 0.3, 0, Math.PI * 2);
+                ctx.fill();
+
+                // HPバー
+                const barWidth = CELL_SIZE * 0.5;
+                const barHeight = 4;
+                const hpRatio = this.hp / this.maxHp;
+
+                ctx.fillStyle = '#000';
+                ctx.fillRect(x - barWidth / 2, y - CELL_SIZE * 0.4, barWidth, barHeight);
+                ctx.fillStyle = '#2ecc71';
+                ctx.fillRect(x - barWidth / 2, y - CELL_SIZE * 0.4, barWidth * hpRatio, barHeight);
+            }
+        }
+
+        // タワークラス
+        class Tower {
+            constructor(x, y, type) {
+                this.x = x;
+                this.y = y;
+                this.type = type;
+                this.lastAttackTime = 0;
+                this.attackCooldown = 0.5; // 0.5秒ごとに攻撃
+
+                switch(type) {
+                    case 'normal':
+                        this.damage = 4;
+                        this.range = 2;
+                        this.color = '#3498db';
+                        break;
+                    case 'longRange':
+                        this.damage = 2;
+                        this.range = 4;
+                        this.color = '#9b59b6';
+                        break;
+                    case 'slow':
+                        this.damage = 0;
+                        this.range = 2;
+                        this.color = '#1abc9c';
+                        break;
+                }
+            }
+
+            update(deltaTime, enemies) {
+                this.lastAttackTime += deltaTime;
+
+                if (this.lastAttackTime >= this.attackCooldown) {
+                    const target = this.findTarget(enemies);
+                    if (target) {
+                        this.attack(target);
+                        this.lastAttackTime = 0;
+                    }
+                }
+            }
+
+            findTarget(enemies) {
+                let closest = null;
+                let minDist = Infinity;
+
+                for (const enemy of enemies) {
+                    const dist = Math.sqrt(
+                        Math.pow(enemy.x - this.x, 2) +
+                        Math.pow(enemy.y - this.y, 2)
+                    );
+
+                    if (dist <= this.range && dist < minDist) {
+                        minDist = dist;
+                        closest = enemy;
+                    }
+                }
+
+                return closest;
+            }
+
+            attack(enemy) {
+                if (this.type === 'slow') {
+                    enemy.applySlow(0.5);
+                } else {
+                    const killed = enemy.takeDamage(this.damage);
+                    if (killed) {
+                        gameState.coins += 2;
+                    }
+                }
+
+                // 発射エフェクト
+                gameState.projectiles.push({
+                    x: this.x * CELL_SIZE + CELL_SIZE / 2,
+                    y: this.y * CELL_SIZE + CELL_SIZE / 2,
+                    targetX: enemy.x * CELL_SIZE + CELL_SIZE / 2,
+                    targetY: enemy.y * CELL_SIZE + CELL_SIZE / 2,
+                    progress: 0,
+                    color: this.color
+                });
+            }
+
+            draw() {
+                const x = this.x * CELL_SIZE + CELL_SIZE / 2;
+                const y = this.y * CELL_SIZE + CELL_SIZE / 2;
+
+                // 射程範囲
+                ctx.fillStyle = this.color + '20';
+                ctx.beginPath();
+                ctx.arc(x, y, this.range * CELL_SIZE, 0, Math.PI * 2);
+                ctx.fill();
+
+                // タワー本体
+                ctx.fillStyle = this.color;
+                ctx.fillRect(
+                    this.x * CELL_SIZE + CELL_SIZE * 0.3,
+                    this.y * CELL_SIZE + CELL_SIZE * 0.3,
+                    CELL_SIZE * 0.4,
+                    CELL_SIZE * 0.4
+                );
+
+                // タイプ表示
+                ctx.fillStyle = '#fff';
+                ctx.font = '12px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                const label = this.type === 'normal' ? '弓' :
+                             this.type === 'longRange' ? '長' : '減';
+                ctx.fillText(label, x, y);
+            }
+        }
+
+        // ウェーブ管理
+        function startWave() {
+            gameState.currentWave++;
+            gameState.isPreparing = false;
+
+            let enemyCount, normalCount, safeCount, toughCount;
+
+            if (gameState.currentWave === 1) {
+                enemyCount = 5;
+                normalCount = 5;
+                safeCount = 0;
+                toughCount = 0;
+            } else {
+                enemyCount = 5 + (gameState.currentWave - 1) * 10;
+                const ratio = enemyCount / 10;
+                normalCount = Math.floor(ratio * 2);
+                safeCount = Math.floor(ratio * 4);
+                toughCount = Math.floor(ratio * 4);
+            }
+
+            const enemies = [];
+            for (let i = 0; i < normalCount; i++) enemies.push('normal');
+            for (let i = 0; i < safeCount; i++) enemies.push('safe');
+            for (let i = 0; i < toughCount; i++) enemies.push('tough');
+
+            // シャッフル
+            for (let i = enemies.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [enemies[i], enemies[j]] = [enemies[j], enemies[i]];
+            }
+
+            // 敵を時間差で生成
+            let spawnDelay = 0;
+            for (const type of enemies) {
+                setTimeout(() => {
+                    if (!gameState.gameOver && !gameState.gameClear) {
+                        gameState.enemies.push(new Enemy(type));
+                    }
+                }, spawnDelay);
+                spawnDelay += 500; // 0.5秒ごとに1体
+            }
+        }
+
+        // 描画
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // マップ描画
+            for (let y = 0; y < GRID_SIZE; y++) {
+                for (let x = 0; x < GRID_SIZE; x++) {
+                    if (gameState.map[y][x] === 1) {
+                        ctx.fillStyle = '#34495e';
+                        ctx.fillRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                    }
+
+                    // グリッド線
+                    ctx.strokeStyle = '#1a1a2e';
+                    ctx.strokeRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                }
+            }
+
+            // 敵の経路を表示
+            if (gameState.enemies.length > 0) {
+                for (const enemy of gameState.enemies) {
+                    if (enemy.path) {
+                        ctx.strokeStyle = '#e74c3c80';
+                        ctx.lineWidth = 3;
+                        ctx.beginPath();
+                        for (let i = 0; i < enemy.path.length; i++) {
+                            const cell = enemy.path[i];
+                            const x = cell.x * CELL_SIZE + CELL_SIZE / 2;
+                            const y = cell.y * CELL_SIZE + CELL_SIZE / 2;
+                            if (i === 0) {
+                                ctx.moveTo(x, y);
+                            } else {
+                                ctx.lineTo(x, y);
+                            }
+                        }
+                        ctx.stroke();
+                        break; // 1つだけ表示
+                    }
+                }
+            } else if (gameState.isPreparing && gameState.currentWave > 0) {
+                // 準備時間中も経路を表示（仮想的な敵で計算）
+                const tempEnemy = {
+                    x: gameState.enemyBase.x,
+                    y: gameState.enemyBase.y,
+                    type: 'normal'
+                };
+                const path = findPath(
+                    {x: tempEnemy.x, y: tempEnemy.y},
+                    gameState.playerBase,
+                    false
+                );
+                if (path) {
+                    ctx.strokeStyle = '#e74c3c80';
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    for (let i = 0; i < path.length; i++) {
+                        const cell = path[i];
+                        const x = cell.x * CELL_SIZE + CELL_SIZE / 2;
+                        const y = cell.y * CELL_SIZE + CELL_SIZE / 2;
+                        if (i === 0) {
+                            ctx.moveTo(x, y);
+                        } else {
+                            ctx.lineTo(x, y);
+                        }
+                    }
+                    ctx.stroke();
+                }
+            }
+
+            // 拠点描画
+            if (gameState.enemyBase) {
+                ctx.fillStyle = '#e74c3c';
+                ctx.fillRect(
+                    gameState.enemyBase.x * CELL_SIZE + CELL_SIZE * 0.2,
+                    gameState.enemyBase.y * CELL_SIZE + CELL_SIZE * 0.2,
+                    CELL_SIZE * 0.6,
+                    CELL_SIZE * 0.6
+                );
+                ctx.fillStyle = '#fff';
+                ctx.font = '20px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('敵',
+                    gameState.enemyBase.x * CELL_SIZE + CELL_SIZE / 2,
+                    gameState.enemyBase.y * CELL_SIZE + CELL_SIZE / 2
+                );
+            }
+
+            if (gameState.playerBase) {
+                ctx.fillStyle = '#2ecc71';
+                ctx.fillRect(
+                    gameState.playerBase.x * CELL_SIZE + CELL_SIZE * 0.2,
+                    gameState.playerBase.y * CELL_SIZE + CELL_SIZE * 0.2,
+                    CELL_SIZE * 0.6,
+                    CELL_SIZE * 0.6
+                );
+                ctx.fillStyle = '#fff';
+                ctx.font = '20px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('城',
+                    gameState.playerBase.x * CELL_SIZE + CELL_SIZE / 2,
+                    gameState.playerBase.y * CELL_SIZE + CELL_SIZE / 2
+                );
+            }
+
+            // 壁描画
+            for (const wall of gameState.walls) {
+                ctx.fillStyle = '#95a5a6';
+                ctx.fillRect(
+                    wall.x * CELL_SIZE + CELL_SIZE * 0.1,
+                    wall.y * CELL_SIZE + CELL_SIZE * 0.1,
+                    CELL_SIZE * 0.8,
+                    CELL_SIZE * 0.8
+                );
+            }
+
+            // タワー描画
+            for (const tower of gameState.towers) {
+                tower.draw();
+            }
+
+            // 敵描画
+            for (const enemy of gameState.enemies) {
+                enemy.draw();
+            }
+
+            // 発射エフェクト描画
+            for (const proj of gameState.projectiles) {
+                const x = proj.x + (proj.targetX - proj.x) * proj.progress;
+                const y = proj.y + (proj.targetY - proj.y) * proj.progress;
+
+                ctx.fillStyle = proj.color;
+                ctx.beginPath();
+                ctx.arc(x, y, 4, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // ゲームループ
+        let lastTime = Date.now();
+        function gameLoop() {
+            const now = Date.now();
+            const deltaTime = (now - lastTime) / 1000;
+            lastTime = now;
+
+            if (gameState.gameOver || gameState.gameClear) {
+                draw();
+                requestAnimationFrame(gameLoop);
+                return;
+            }
+
+            // 準備時間
+            if (gameState.isPreparing) {
+                gameState.prepTimeRemaining -= deltaTime;
+
+                if (gameState.prepTimeRemaining <= 0) {
+                    startWave();
+                }
+            } else {
+                // ウェーブ中
+                // タワー更新
+                for (const tower of gameState.towers) {
+                    tower.update(deltaTime, gameState.enemies);
+                }
+
+                // 敵更新
+                for (let i = gameState.enemies.length - 1; i >= 0; i--) {
+                    const enemy = gameState.enemies[i];
+                    const status = enemy.update(deltaTime);
+
+                    if (status === 'reached') {
+                        gameState.life--;
+                        gameState.enemies.splice(i, 1);
+
+                        if (gameState.life <= 0) {
+                            gameState.gameOver = true;
+                            document.getElementById('message').className = 'game-over';
+                            document.getElementById('message').textContent = 'ゲームオーバー！';
+                        }
+                    } else if (enemy.hp <= 0) {
+                        gameState.enemies.splice(i, 1);
+                    }
+                }
+
+                // 発射エフェクト更新
+                for (let i = gameState.projectiles.length - 1; i >= 0; i--) {
+                    gameState.projectiles[i].progress += deltaTime * 3;
+                    if (gameState.projectiles[i].progress >= 1) {
+                        gameState.projectiles.splice(i, 1);
+                    }
+                }
+
+                // ウェーブ終了チェック
+                if (gameState.enemies.length === 0) {
+                    if (gameState.currentWave >= 5) {
+                        gameState.gameClear = true;
+                        document.getElementById('message').className = 'game-clear';
+                        document.getElementById('message').textContent = 'ゲームクリア！';
+                    } else {
+                        gameState.isPreparing = true;
+                        gameState.prepTimeRemaining = PREP_TIME;
+                    }
+                }
+            }
+
+            updateUI();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // UI更新
+        function updateUI() {
+            document.getElementById('life').textContent = gameState.life;
+            document.getElementById('coins').textContent = gameState.coins;
+
+            if (gameState.isPreparing) {
+                const mins = Math.floor(gameState.prepTimeRemaining / 60);
+                const secs = Math.floor(gameState.prepTimeRemaining % 60);
+                document.getElementById('prepTime').textContent =
+                    `準備時間: ${mins}:${secs.toString().padStart(2, '0')}`;
+                document.getElementById('wave').textContent =
+                    gameState.currentWave === 0 ? '準備中' : `${gameState.currentWave}の準備中`;
+                document.getElementById('skipBtn').style.display = 'inline-block';
+            } else {
+                document.getElementById('prepTime').textContent = '';
+                document.getElementById('wave').textContent = `${gameState.currentWave}/3`;
+                document.getElementById('skipBtn').style.display = 'none';
+            }
+        }
+
+        // クリックイベント
+        canvas.addEventListener('click', (e) => {
+            if (gameState.gameOver || gameState.gameClear) return;
+            if (!gameState.isPreparing) return; // 準備中のみ配置可能
+
+            const rect = canvas.getBoundingClientRect();
+            const x = Math.floor((e.clientX - rect.left) / CELL_SIZE);
+            const y = Math.floor((e.clientY - rect.top) / CELL_SIZE);
+
+            if (x < 0 || x >= GRID_SIZE || y < 0 || y >= GRID_SIZE) return;
+            if (gameState.map[y][x] === 0) return;
+
+            // 拠点の上には置けない
+            if ((gameState.playerBase && x === gameState.playerBase.x && y === gameState.playerBase.y) ||
+                (gameState.enemyBase && x === gameState.enemyBase.x && y === gameState.enemyBase.y)) {
+                return;
+            }
+
+            // 既に何かある場所には置けない
+            if (gameState.walls.some(w => w.x === x && w.y === y) ||
+                gameState.towers.some(t => t.x === x && t.y === y)) {
+                return;
+            }
+
+            if (gameState.selectedTool === 'wall') {
+                if (gameState.coins >= 5) {
+                    gameState.walls.push({x, y});
+                    gameState.coins -= 5;
+
+                    // 敵のパスを更新
+                    for (const enemy of gameState.enemies) {
+                        enemy.updatePath();
+                    }
+                }
+            } else if (gameState.selectedTool === 'normalTower' ||
+                       gameState.selectedTool === 'longRangeTower' ||
+                       gameState.selectedTool === 'slowTower') {
+
+                if (gameState.coins >= 15) {
+                    const type = gameState.selectedTool === 'normalTower' ? 'normal' :
+                                gameState.selectedTool === 'longRangeTower' ? 'longRange' : 'slow';
+                    gameState.towers.push(new Tower(x, y, type));
+                    gameState.coins -= 15;
+                }
+            }
+        });
+
+        // ボタンイベント
+        document.getElementById('wallBtn').addEventListener('click', () => {
+            gameState.selectedTool = gameState.selectedTool === 'wall' ? null : 'wall';
+            updateButtons();
+        });
+
+        document.getElementById('normalTowerBtn').addEventListener('click', () => {
+            gameState.selectedTool = gameState.selectedTool === 'normalTower' ? null : 'normalTower';
+            updateButtons();
+        });
+
+        document.getElementById('longRangeTowerBtn').addEventListener('click', () => {
+            gameState.selectedTool = gameState.selectedTool === 'longRangeTower' ? null : 'longRangeTower';
+            updateButtons();
+        });
+
+        document.getElementById('slowTowerBtn').addEventListener('click', () => {
+            gameState.selectedTool = gameState.selectedTool === 'slowTower' ? null : 'slowTower';
+            updateButtons();
+        });
+
+        document.getElementById('skipBtn').addEventListener('click', () => {
+            if (gameState.isPreparing && !gameState.gameOver && !gameState.gameClear) {
+                gameState.prepTimeRemaining = 0;
+            }
+        });
+
+        // Enter key reset on game over
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && (gameState.gameOver || gameState.gameClear)) {
+                location.reload();
+            }
+        });
+
+        function updateButtons() {
+            document.querySelectorAll('.btn').forEach(btn => btn.classList.remove('selected'));
+
+            if (gameState.selectedTool === 'wall') {
+                document.getElementById('wallBtn').classList.add('selected');
+            } else if (gameState.selectedTool === 'normalTower') {
+                document.getElementById('normalTowerBtn').classList.add('selected');
+            } else if (gameState.selectedTool === 'longRangeTower') {
+                document.getElementById('longRangeTowerBtn').classList.add('selected');
+            } else if (gameState.selectedTool === 'slowTower') {
+                document.getElementById('slowTowerBtn').classList.add('selected');
+            }
+        }
+
+        // ゲーム初期化
+        function init() {
+            gameState.map = generateMap();
+            const success = placeBases();
+
+            if (!success) {
+                // マップ生成に失敗した場合は再試行
+                init();
+                return;
+            }
+
+            lastTime = Date.now();
+            gameLoop();
+        }
+
+        init();
+    </script>
+</body>
+</html>
